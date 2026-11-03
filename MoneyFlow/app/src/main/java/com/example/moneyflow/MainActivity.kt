@@ -30,7 +30,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Entity(tableName = "categories")
-data class Category(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val emoji: String, val income: Boolean)
+data class Category(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String, val emoji: String, val income: Boolean, @ColumnInfo(defaultValue = "4286090495") val color: Long = 0xFF788CFF)
 @Entity(tableName = "transactions", foreignKeys = [ForeignKey(entity = Category::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT)], indices = [Index("categoryId")])
 data class Transaction(@PrimaryKey(autoGenerate = true) val id: Long = 0, val categoryId: Long, val amountCents: Long, val date: String, val note: String = "")
 @Dao interface FinanceDao {
@@ -40,16 +40,22 @@ data class Transaction(@PrimaryKey(autoGenerate = true) val id: Long = 0, val ca
     @Insert suspend fun addTransaction(transaction: Transaction)
     @Query("DELETE FROM transactions WHERE id = :id") suspend fun deleteTransaction(id: Long)
     @Query("SELECT COUNT(*) FROM categories") suspend fun countCategories(): Int
-    @Query("UPDATE categories SET name = :name, emoji = :emoji WHERE id = :id") suspend fun updateCategory(id: Long, name: String, emoji: String)
+    @Query("UPDATE categories SET name = :name, emoji = :emoji, color = :color WHERE id = :id") suspend fun updateCategory(id: Long, name: String, emoji: String, color: Long)
     @Query("DELETE FROM categories WHERE id = :id") suspend fun deleteCategory(id: Long)
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :id") suspend fun categoryUsage(id: Long): Int
 }
-@Database(entities = [Category::class, Transaction::class], version = 1, exportSchema = false)
+@Database(entities = [Category::class, Transaction::class], version = 2, exportSchema = false)
 abstract class FinanceDb : RoomDatabase() { abstract fun dao(): FinanceDao }
 
+val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE categories ADD COLUMN color INTEGER NOT NULL DEFAULT 4286090495")
+    }
+}
+
 private val ink = Color(0xFF17233A)
-private val night = Color(0xFF080A0F)
-private val nightSurface = Color(0xFF171B24)
+private val night = Color(0xFF000000)
+private val nightSurface = Color(0xFF17181D)
 private val blue = Color(0xFF496FB5)
 private val pale = Color(0xFFF5F7FC)
 private val green = Color(0xFF15976C)
@@ -59,7 +65,7 @@ private fun money(cents: Long, currency: String): String = String.format(Locale.
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val db = Room.databaseBuilder(applicationContext, FinanceDb::class.java, "moneyflow.db").build()
+        val db = Room.databaseBuilder(applicationContext, FinanceDb::class.java, "moneyflow.db").addMigrations(MIGRATION_1_2).build()
         setContent { FinanceApp(db.dao()) }
     }
 }
@@ -75,7 +81,9 @@ class MainActivity : ComponentActivity() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("moneyflow_preferences", android.content.Context.MODE_PRIVATE) }
     var currency by remember { mutableStateOf(prefs.getString("currency", "TJS") ?: "TJS") }
-    var darkMode by remember { mutableStateOf(prefs.getBoolean("dark", true)) }
+    val systemDark = isSystemInDarkTheme()
+    var themeMode by remember { mutableStateOf(prefs.getString("theme", if(prefs.contains("dark")) { if(prefs.getBoolean("dark",true)) "dark" else "light" } else "system") ?: "system") }
+    val darkMode = when(themeMode) { "dark" -> true; "light" -> false; else -> systemDark }
     var editingCategory by remember { mutableStateOf<Category?>(null) }
     var deleteCategoryError by remember { mutableStateOf(false) }
     var currencyMenu by remember { mutableStateOf(false) }
@@ -95,7 +103,7 @@ class MainActivity : ComponentActivity() {
     val foreground = if (darkMode) Color(0xFFF2F4FC) else ink
     val scheme = if (darkMode) darkColorScheme(primary=Color(0xFF9AABFF), background=background, surface=surface, onSurface=foreground) else lightColorScheme(primary=blue, background=background, surface=surface, onSurface=foreground)
     MaterialTheme(colorScheme = scheme, shapes=Shapes(medium=RoundedCornerShape(18.dp), large=RoundedCornerShape(26.dp))) {
-        Scaffold(containerColor=background, topBar = { TopAppBar(title={ Column { Text("MoneyFlow", fontWeight=FontWeight.ExtraBold, color=foreground); Text("Финансы под контролем",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) } }, actions={ IconButton(onClick={darkMode=!darkMode;prefs.edit().putBoolean("dark",darkMode).apply()}) { Icon(if(darkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,contentDescription="Сменить тему") }; Box { TextButton(onClick={currencyMenu=true}) { Text("$currency ▾") }; DropdownMenu(expanded=currencyMenu,onDismissRequest={currencyMenu=false}) { listOf("TJS","USD","RUB","EUR").forEach { c -> DropdownMenuItem(text={Text(c)},onClick={currency=c;prefs.edit().putString("currency",c).apply();currencyMenu=false}) } } } }, colors=TopAppBarDefaults.topAppBarColors(containerColor=background)) }, bottomBar = {
+        Scaffold(containerColor=background, topBar = { TopAppBar(title={ Row(verticalAlignment=Alignment.CenterVertically) { FlowLogo(Modifier.size(36.dp)); Spacer(Modifier.width(10.dp)); Column { Text("MoneyFlow", fontWeight=FontWeight.ExtraBold, color=foreground); Text("Финансы под контролем",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) } } }, actions={ IconButton(onClick={themeMode=when(themeMode){"system"->"dark";"dark"->"light";else->"system"};prefs.edit().putString("theme",themeMode).apply()}) { Icon(if(darkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,contentDescription="Тема: $themeMode. Сменить тему") }; Box { TextButton(onClick={currencyMenu=true}) { Text("$currency ▾") }; DropdownMenu(expanded=currencyMenu,onDismissRequest={currencyMenu=false}) { listOf("TJS","USD","RUB","EUR").forEach { c -> DropdownMenuItem(text={Text(c)},onClick={currency=c;prefs.edit().putString("currency",c).apply();currencyMenu=false}) } } } }, colors=TopAppBarDefaults.topAppBarColors(containerColor=background)) }, bottomBar = {
             NavigationBar(containerColor=surface) {
                 listOf("Главная","История","Категории","Аналитика").forEachIndexed { index, label -> NavigationBarItem(selected=page==index,onClick={page=index},icon={Icon(listOf(Icons.Rounded.Home,Icons.Rounded.ReceiptLong,Icons.Rounded.Category,Icons.Rounded.BarChart)[index],contentDescription=label)},label={Text(label, fontSize=10.sp)}) }
             }
@@ -110,13 +118,14 @@ class MainActivity : ComponentActivity() {
                         TransactionList(transactions.take(8),categoryMap,currency,surface) { scope.launch { dao.deleteTransaction(it) } }
                     }
                     1 -> { Text("История операций",fontWeight=FontWeight.Bold,fontSize=22.sp); Spacer(Modifier.height(12.dp)); TransactionList(transactions,categoryMap,currency,surface) { scope.launch { dao.deleteTransaction(it) } } }
-                    2 -> { Row(verticalAlignment=Alignment.CenterVertically) { Text("Мои категории",fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f)); TextButton(onClick={dialog="category"}) {Text("+ Создать")} }; LazyColumn(contentPadding=PaddingValues(bottom=96.dp)) { listOf(false,true).forEach { kind -> item { Text(if(kind) "Доходы" else "Расходы",fontWeight=FontWeight.Bold,color=foreground,modifier=Modifier.padding(top=14.dp,bottom=8.dp)) }; items(categories.filter{it.income==kind},key={"category-${it.id}"}) { cat -> Card(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp).clickable { editingCategory=cat;dialog="editCategory" },colors=CardDefaults.cardColors(containerColor=surface),shape=RoundedCornerShape(18.dp)) { Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) { CategoryAvatar(cat.emoji);Spacer(Modifier.width(14.dp));Text(cat.name,modifier=Modifier.weight(1f));Icon(Icons.Rounded.ChevronRight,contentDescription="Редактировать",tint=MaterialTheme.colorScheme.onSurfaceVariant)} } } } } }
-                    3 -> { Text("Аналитика за месяц",fontSize=22.sp,fontWeight=FontWeight.Bold); Spacer(Modifier.height(10.dp)); Row(verticalAlignment=Alignment.CenterVertically) { TextButton(onClick={month=LocalDate.parse("$month-01").minusMonths(1).toString().take(7)}) {Text("◀")}; Text(month,modifier=Modifier.weight(1f),textAlign=TextAlign.Center); TextButton(onClick={month=LocalDate.parse("$month-01").plusMonths(1).toString().take(7)}) {Text("▶")} }; Text("Доходы: ${money(earned,currency)}",color=green);Text("Расходы: ${money(spent,currency)}",color=red); Spacer(Modifier.height(16.dp)); val grouped = current.groupBy { it.categoryId }.map { (id,tx) -> id to tx.sumOf{it.amountCents} }.sortedByDescending { it.second }; Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=100.dp)) { grouped.forEach { (id,total) -> val cat=categoryMap[id]; if(cat!=null) { val max=if(cat.income) earned else spent; Column(Modifier.padding(vertical=8.dp)) {Row { Text("${cat.emoji} ${cat.name}",modifier=Modifier.weight(1f));Text(money(total,currency)) };Spacer(Modifier.height(5.dp)); LinearProgressIndicator(progress={if(max>0) total.toFloat()/max else 0f},modifier=Modifier.fillMaxWidth(),color=if(cat.income) green else blue) } } } } }
+                    2 -> { Row(verticalAlignment=Alignment.CenterVertically) { Text("Мои категории",fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f)); TextButton(onClick={dialog="category"}) {Text("+ Создать")} }; LazyColumn(contentPadding=PaddingValues(bottom=96.dp)) { listOf(false,true).forEach { kind -> item { Text(if(kind) "Доходы" else "Расходы",fontWeight=FontWeight.Bold,color=foreground,modifier=Modifier.padding(top=14.dp,bottom=8.dp)) }; items(categories.filter{it.income==kind},key={"category-${it.id}"}) { cat -> Card(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp).clickable { editingCategory=cat;dialog="editCategory" },colors=CardDefaults.cardColors(containerColor=surface),shape=RoundedCornerShape(18.dp)) { Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) { CategoryAvatar(cat.emoji,cat.color);Spacer(Modifier.width(14.dp));Text(cat.name,modifier=Modifier.weight(1f));Icon(Icons.Rounded.ChevronRight,contentDescription="Редактировать",tint=MaterialTheme.colorScheme.onSurfaceVariant)} } } } } }
+                    3 -> AnalyticsScreen(transactions, categories, month, currency, onMonth={month=it})
+
                 }
             }
         }
-        if(dialog=="category") CategoryDialog(onDismiss={dialog=""},onSave={name,emoji,kind -> scope.launch {dao.addCategory(Category(name=name,emoji=emoji,income=kind))};dialog=""})
-        if(dialog=="editCategory" && editingCategory!=null) { val cat=editingCategory!!; EditCategoryDialog(cat,onDismiss={dialog=""},onSave={name,emoji -> scope.launch {dao.updateCategory(cat.id,name,emoji)};dialog=""},onDelete={scope.launch {if(dao.categoryUsage(cat.id)==0) dao.deleteCategory(cat.id) else deleteCategoryError=true};dialog=""}) }
+        if(dialog=="category") CategoryDialog(onDismiss={dialog=""},onSave={name,emoji,kind,color -> scope.launch {dao.addCategory(Category(name=name,emoji=emoji,income=kind,color=color))};dialog=""})
+        if(dialog=="editCategory" && editingCategory!=null) { val cat=editingCategory!!; EditCategoryDialog(cat,onDismiss={dialog=""},onSave={name,emoji,color -> scope.launch {dao.updateCategory(cat.id,name,emoji,color)};dialog=""},onDelete={scope.launch {if(dao.categoryUsage(cat.id)==0) dao.deleteCategory(cat.id) else deleteCategoryError=true};dialog=""}) }
         if(deleteCategoryError) AlertDialog(onDismissRequest={deleteCategoryError=false},title={Text("Категория используется")},text={Text("Сначала удалите операции этой категории. Так вы не потеряете историю финансов.")},confirmButton={TextButton(onClick={deleteCategoryError=false}) {Text("Понятно")}})
         if(dialog=="transaction") TransactionDialog(categories,income,onDismiss={dialog=""},onSave={cat,amount,date,note -> scope.launch {dao.addTransaction(Transaction(categoryId=cat,amountCents=amount,date=date,note=note))};dialog=""})
     }
@@ -124,12 +133,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable fun TransactionList(transactions: List<Transaction>, categories: Map<Long,Category>, currency:String, surface:Color, onDelete:(Long)->Unit) {
     if(transactions.isEmpty()) { Text("Пока нет операций",color=Color.Gray,modifier=Modifier.padding(24.dp)) }
-    LazyColumn(contentPadding=PaddingValues(bottom=90.dp)) { items(transactions,key={it.id}) { tx -> val cat=categories[tx.categoryId]; Card(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),colors=CardDefaults.cardColors(containerColor=surface),shape=RoundedCornerShape(18.dp)) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) { CategoryAvatar(cat?.emoji ?: "💳"); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(cat?.name ?: "Категория",fontWeight=FontWeight.SemiBold);Text("${tx.date}${if(tx.note.isNotBlank()) " · ${tx.note}" else ""}",fontSize=12.sp,color=Color.Gray,maxLines=1) }; Text("${if(cat?.income==true) "+" else "−"}${money(tx.amountCents,currency)}",color=if(cat?.income==true) green else red,fontWeight=FontWeight.Bold); IconButton(onClick={onDelete(tx.id)}) {Icon(Icons.Rounded.DeleteOutline,contentDescription="Удалить операцию",tint=MaterialTheme.colorScheme.onSurfaceVariant)} } } } }
+    LazyColumn(contentPadding=PaddingValues(bottom=90.dp)) { items(transactions,key={it.id}) { tx -> val cat=categories[tx.categoryId]; Card(modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),colors=CardDefaults.cardColors(containerColor=surface),shape=RoundedCornerShape(18.dp)) { Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) { CategoryAvatar(cat?.emoji ?: "💳",cat?.color ?: 0xFF788CFF); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(cat?.name ?: "Категория",fontWeight=FontWeight.SemiBold);Text("${tx.date}${if(tx.note.isNotBlank()) " · ${tx.note}" else ""}",fontSize=12.sp,color=Color.Gray,maxLines=1) }; Text("${if(cat?.income==true) "+" else "−"}${money(tx.amountCents,currency)}",color=if(cat?.income==true) green else red,fontWeight=FontWeight.Bold); IconButton(onClick={onDelete(tx.id)}) {Icon(Icons.Rounded.DeleteOutline,contentDescription="Удалить операцию",tint=MaterialTheme.colorScheme.onSurfaceVariant)} } } } }
 }
 
-@Composable fun CategoryDialog(onDismiss:()->Unit,onSave:(String,String,Boolean)->Unit) {
-    var name by remember {mutableStateOf("")}; var emoji by remember {mutableStateOf("✨")};var income by remember {mutableStateOf(false)}
-    AlertDialog(onDismissRequest=onDismiss,title={Text("Новая категория")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)) { OutlinedTextField(value=name,onValueChange={name=it},label={Text("Название")},singleLine=true); OutlinedTextField(value=emoji,onValueChange={emoji=it},label={Text("Иконка (эмодзи)")},singleLine=true); IconPicker(emoji) { emoji=it };Row(verticalAlignment=Alignment.CenterVertically) {Text("Категория дохода");Switch(checked=income,onCheckedChange={income=it})} }},confirmButton={TextButton(enabled=name.isNotBlank()&&emoji.isNotBlank(),onClick={onSave(name.trim(),emoji.trim(),income)}) {Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
+@Composable fun CategoryDialog(onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
+    CategoryEditor(null,onDismiss,onSave)
 }
 
 @Composable fun TransactionDialog(categories:List<Category>,initialIncome:Boolean,onDismiss:()->Unit,onSave:(Long,Long,String,String)->Unit) {
@@ -145,22 +153,35 @@ class MainActivity : ComponentActivity() {
     }},confirmButton={TextButton(enabled=cents!=null && chosen!=null && runCatching{LocalDate.parse(date)}.isSuccess,onClick={onSave(chosen!!.id,cents!!,date,note.trim())}){Text("Добавить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
 }
 
-@Composable private fun CategoryAvatar(emoji: String) {
-    Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primary.copy(alpha=0.10f),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {Text(emoji,fontSize=25.sp)}
+@Composable private fun CategoryAvatar(emoji: String, color:Long = 0xFF788CFF) {
+    Box(Modifier.size(46.dp).background(Color(color).copy(alpha=0.18f),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {Text(emoji,fontSize=25.sp)}
 }
 
-@Composable private fun EditCategoryDialog(category:Category,onDismiss:()->Unit,onSave:(String,String)->Unit,onDelete:()->Unit) {
-    var name by remember(category.id) {mutableStateOf(category.name)}
-    var emoji by remember(category.id) {mutableStateOf(category.emoji)}
-    var confirmDelete by remember(category.id) {mutableStateOf(false)}
-    AlertDialog(onDismissRequest=onDismiss,title={Text(if(confirmDelete) "Удалить категорию?" else "Редактировать категорию")},text={
-        if(confirmDelete) Text("Удаление возможно только если в категории нет операций.") else Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(value=name,onValueChange={name=it},label={Text("Название")},singleLine=true)
-            OutlinedTextField(value=emoji,onValueChange={emoji=it},label={Text("Иконка")},singleLine=true)
-            IconPicker(emoji) { emoji=it }
-            TextButton(onClick={confirmDelete=true}) {Icon(Icons.Rounded.DeleteOutline,null);Text("Удалить категорию")}
+@Composable private fun EditCategoryDialog(category:Category,onDismiss:()->Unit,onSave:(String,String,Long)->Unit,onDelete:()->Unit) {
+    CategoryEditor(category,onDismiss,{n,e,_,c -> onSave(n,e,c)})
+}
+
+@Composable private fun CategoryEditor(category:Category?,onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
+    var name by remember { mutableStateOf(category?.name ?: "") }
+    var emoji by remember { mutableStateOf(category?.emoji ?: "💳") }
+    var income by remember { mutableStateOf(category?.income ?: false) }
+    var color by remember { mutableLongStateOf(category?.color ?: 0xFF788CFF) }
+    AlertDialog(onDismissRequest=onDismiss,title={Text(if(category==null) "Новая категория" else "Редактировать категорию")},text={
+        Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            CategoryAvatar(emoji,color)
+            if(category==null) Row { FilterChip(!income,{income=false},label={Text("Расход")}); Spacer(Modifier.width(8.dp)); FilterChip(income,{income=true},label={Text("Доход")}) }
+            else Text(if(income) "Категория доходов" else "Категория расходов")
+            OutlinedTextField(name,{name=it.take(60)},label={Text("Название")},placeholder={Text("Погашение долга")},singleLine=true)
+            IconPicker(emoji) {emoji=it}
+            Text("Цвет",style=MaterialTheme.typography.labelMedium)
+            val palette=listOf(0xFF788CFF,0xFF47C5AE,0xFFFFB45E,0xFFF07E98,0xFFB68AEB,0xFF65B6EE,0xFFD2B967,0xFF92B870)
+            palette.chunked(4).forEach { row -> Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {row.forEach { value ->
+                Box(Modifier.size(48.dp).background(Color(value),RoundedCornerShape(16.dp)).clickable {color=value},contentAlignment=Alignment.Center) {
+                    if(color==value) Icon(Icons.Rounded.Check,"Выбранный цвет",tint=Color.Black)
+                }
+            }} }
         }
-    },confirmButton={TextButton(enabled=confirmDelete || (name.isNotBlank()&&emoji.isNotBlank()),onClick={if(confirmDelete) onDelete() else onSave(name.trim(),emoji.trim())}) {Text(if(confirmDelete) "Удалить" else "Сохранить")}},dismissButton={TextButton(onClick={if(confirmDelete) {confirmDelete=false} else onDismiss()}) {Text("Отмена")}})
+    },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(name.trim(),emoji,income,color)}){Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
 }
 
 @Composable private fun IconPicker(selected:String,onSelect:(String)->Unit) {

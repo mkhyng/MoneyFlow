@@ -1,0 +1,15 @@
+MoneyFlow 3.0 — результаты сборки, 3 ноября 2026
+
+BUILD SUCCESSFUL: testDebugUnitTest assembleDebug
+JDK 17 (Amazon Corretto), Gradle 8.9, Android SDK 35.
+JVM: 1 тест пройден, ошибок 0.
+SQL-проверка миграции: пройдена.
+APK: подпись v2 проверена apksigner, выравнивание zipalign проверено.
+applicationId: com.example.moneyflow; versionCode: 3; versionName: 3.0.
+Минимальная версия: Android 8.0 (API 26).
+Подпись: локальный Android Debug (может отличаться от подписи прежней сборки GitHub).
+На телефоне/эмуляторе не запускался; инструментальный тест миграции Room не запускался.
+
+Если Android откажет в обновлении из-за другой подписи, не удаляйте старое приложение с данными. Для обновления нужна сборка с прежним ключом подписи.
+
+SHA-256 APK: c5e57795d09963ed1c5dc9f5606d3055f25e3c6cb233d426546971a4e9910d01
