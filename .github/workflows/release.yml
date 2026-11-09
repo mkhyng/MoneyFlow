@@ -1,0 +1,71 @@
+name: Build verified MoneyFlow update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: moneyflow-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Require compatible signing credentials and baseline APK
+        env:
+          KEY_BASE64: ${{ secrets.MONEYFLOW_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MONEYFLOW_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MONEYFLOW_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MONEYFLOW_KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.MONEYFLOW_CERT_SHA256 }}
+          BASELINE_RUN: ${{ vars.MONEYFLOW_BASELINE_RUN_ID }}
+          BASELINE_ARTIFACT: ${{ vars.MONEYFLOW_BASELINE_ARTIFACT }}
+        run: |
+          set -euo pipefail
+          for value in "$KEY_BASE64" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" "$CERT_SHA256" "$BASELINE_RUN" "$BASELINE_ARTIFACT"; do
+            test -n "$value" || { echo 'Release blocked: persistent signing or installed APK baseline is missing.'; exit 1; }
+          done
+          umask 077
+          printf '%s' "$KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/moneyflow.keystore"
+      - name: Download previous installed APK for signature comparison
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ vars.MONEYFLOW_BASELINE_RUN_ID }}
+          name: ${{ vars.MONEYFLOW_BASELINE_ARTIFACT }}
+          path: baseline
+      - name: Test and build with persistent key
+        working-directory: MoneyFlow
+        env:
+          MONEYFLOW_KEYSTORE: ${{ runner.temp }}/moneyflow.keystore
+          MONEYFLOW_STORE_PASSWORD: ${{ secrets.MONEYFLOW_STORE_PASSWORD }}
+          MONEYFLOW_KEY_ALIAS: ${{ secrets.MONEYFLOW_KEY_ALIAS }}
+          MONEYFLOW_KEY_PASSWORD: ${{ secrets.MONEYFLOW_KEY_PASSWORD }}
+        run: gradle testDebugUnitTest assembleRelease --no-configuration-cache --stacktrace
+      - name: Verify update compatibility
+        env:
+          MONEYFLOW_CERT_SHA256: ${{ vars.MONEYFLOW_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          mapfile -t previous < <(find baseline -type f -name '*.apk')
+          test "${#previous[@]}" -eq 1 || { echo 'Expected exactly one baseline APK'; exit 1; }
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          python3 scripts/verify_update.py "${previous[0]}" MoneyFlow/app/build/outputs/apk/release/app-release.apk --build-tools "$tools"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoneyFlow-verified-update
+          path: MoneyFlow/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+      - name: Remove temporary key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/moneyflow.keystore"
