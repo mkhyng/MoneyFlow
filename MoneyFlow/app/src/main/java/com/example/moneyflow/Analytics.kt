@@ -1,5 +1,11 @@
 package com.example.moneyflow
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -42,8 +48,31 @@ internal fun categoryTotals(transactions:List<Transaction>,categories:List<Categ
 }
 private fun amount(cents:Long,currency:String)=String.format(Locale("ru"),"%,.2f %s",cents/100.0,currency)
 
-@Composable fun AnalyticsScreen(transactions:List<Transaction>,categories:List<Category>,month:String,currency:String,onMonth:(String)->Unit) {
-    var income by remember {mutableStateOf(false)}
+@Composable fun AnalyticsScreen(transactions:List<Transaction>,categories:List<Category>,month:String,currency:String,onMonth:(String)->Unit,onEdit:(Transaction)->Unit,onDelete:(Long)->Unit) {
+    var income by rememberSaveable {mutableStateOf(false)}
+    var detailId by rememberSaveable(month,income) {mutableStateOf<Long?>(null)}
+    val detail=categories.firstOrNull {it.id==detailId}
+    if(detail!=null) {
+        BackHandler {detailId=null}
+        val entries=categoryTransactions(transactions,detail.id,month)
+        TransactionList(entries,categories.associateBy {it.id},currency,MaterialTheme.colorScheme.surface,
+            onEdit=onEdit,onDelete=onDelete,header={
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    IconButton(onClick={detailId=null}) {Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад к аналитике")}
+                    Text("${detail.emoji} ${detail.name}",style=MaterialTheme.typography.headlineSmall)
+                }
+                Card(Modifier.fillMaxWidth().padding(vertical=12.dp),shape=RoundedCornerShape(26.dp)) {
+                    Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Text(YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru"))))
+                        Text(if(detail.income) "Доходы по категории" else "Расходы по категории")
+                        Text(amount(entries.sumOf {it.amountCents},currency),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                        Text("Операций: ${entries.size}")
+                        Text("Нажми на запись, чтобы изменить её",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
+            })
+        return
+    }
     val selected=YearMonth.parse(month)
     val totals=remember(transactions,categories,month,income) {categoryTotals(transactions,categories,month,income)}
     val total=totals.sumOf {it.cents}
@@ -71,10 +100,11 @@ private fun amount(cents:Long,currency:String)=String.format(Locale("ru"),"%,.2f
                     Column(horizontalAlignment=Alignment.CenterHorizontally) {Text(if(income) "Доходы" else "Расходы",style=MaterialTheme.typography.labelLarge);Text(amount(total,currency),fontSize=20.sp,fontWeight=FontWeight.Bold)}
                 }
                 if(totals.isEmpty()) Text("Добавь первую операцию — здесь появится диаграмма.")
-                totals.forEach {item -> Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                totals.forEach {item -> Row(Modifier.fillMaxWidth().clickable(onClickLabel="Открыть операции категории ${item.category.name}") {detailId=item.category.id}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
                     Text(item.category.emoji,Modifier.background(Color(item.category.color).copy(alpha=.18f),RoundedCornerShape(12.dp)).padding(10.dp))
                     Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)) {Text(item.category.name);Text("${String.format(Locale("ru"),"%.1f",item.cents.toDouble()/total*100)}%",style=MaterialTheme.typography.labelMedium)}
                     Text(amount(item.cents,currency),fontWeight=FontWeight.SemiBold)
+                    Icon(Icons.Rounded.ChevronRight,null)
                 }}
             }
         }
