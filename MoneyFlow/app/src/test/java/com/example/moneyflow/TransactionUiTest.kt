@@ -29,6 +29,23 @@ class TransactionUiTest {
         db.dao().addTransaction(Transaction(2,2,50000,date,"Зарплата за месяц"))
     }
     @After fun close() { db.close() }
+    @Test fun typedHexIsSavedAndCanBeReusedForIncome() {
+        compose.setContent { FinanceApp(db.dao()) }
+        compose.onNodeWithText("Категории").performClick()
+        compose.onNodeWithText("Подарки").performClick()
+        val field = compose.onNodeWithText("HEX-код")
+        field.performScrollTo().performTextReplacement("#abc")
+        compose.onNodeWithText("Сохранить").assertIsNotEnabled()
+        field.performTextReplacement("0bacf0")
+        compose.onNodeWithText("Сохранить").performClick()
+        compose.waitUntil(10000) { runBlocking { db.dao().categories().first().any { it.id == 1L && it.color == 0xFF0BACF0 } } }
+        compose.onNodeWithText("Зарплата").performClick()
+        compose.onNodeWithContentDescription("#0BACF0").performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").performClick()
+        compose.waitUntil(10000) { runBlocking { db.dao().categories().first().all { it.color == 0xFF0BACF0 } } }
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("moneyflow_preferences", 0)
+        assertTrue(prefs.getString("saved_category_colors", "").orEmpty().contains("#0BACF0"))
+    }
     @Test fun homeAndAnalyticsEditSameRecord() {
         compose.setContent { FinanceApp(db.dao()) }
         compose.waitForIdle()

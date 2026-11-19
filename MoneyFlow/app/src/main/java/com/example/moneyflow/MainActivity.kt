@@ -85,6 +85,14 @@ class MainActivity : ComponentActivity() {
     var income by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("moneyflow_preferences", android.content.Context.MODE_PRIVATE) }
+    var storedColors by remember { mutableStateOf(prefs.getString("saved_category_colors", "").orEmpty()
+        .split(",").mapNotNull(::parseHex)) }
+    val savedColors = (storedColors + categories.map { it.color }).distinct().filterNot { it in standardColors }
+    fun retainColors(chosen: Long) {
+        val updated = (listOf(chosen) + savedColors).distinct().filterNot { it in standardColors }
+        storedColors = updated
+        prefs.edit().putString("saved_category_colors", updated.joinToString(",") { formatHex(it) }).apply()
+    }
     var currency by remember { mutableStateOf(prefs.getString("currency", "TJS") ?: "TJS") }
     val systemDark = isSystemInDarkTheme()
     var themeMode by remember { mutableStateOf(prefs.getString("theme", if(prefs.contains("dark")) { if(prefs.getBoolean("dark",true)) "dark" else "light" } else "system") ?: "system") }
@@ -137,8 +145,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if(dialog=="category") CategoryDialog(onDismiss={dialog=""},onSave={name,emoji,kind,color -> scope.launch {dao.addCategory(Category(name=name,emoji=emoji,income=kind,color=color))};dialog=""})
-        if(dialog=="editCategory" && editingCategory!=null) { val cat=editingCategory!!; EditCategoryDialog(cat,onDismiss={dialog=""},onSave={name,emoji,color -> scope.launch {dao.updateCategory(cat.id,name,emoji,color)};dialog=""},onDelete={scope.launch {if(dao.categoryUsage(cat.id)==0) dao.deleteCategory(cat.id) else deleteCategoryError=true};dialog=""}) }
+        if(dialog=="category") CategoryDialog(savedColors,onDismiss={dialog=""},onSave={name,emoji,kind,color -> scope.launch {dao.addCategory(Category(name=name,emoji=emoji,income=kind,color=color));retainColors(color)};dialog=""})
+        if(dialog=="editCategory" && editingCategory!=null) { val cat=editingCategory!!; EditCategoryDialog(cat,savedColors,onDismiss={dialog=""},onSave={name,emoji,color -> scope.launch {dao.updateCategory(cat.id,name,emoji,color);retainColors(color)};dialog=""},onDelete={scope.launch {if(dao.categoryUsage(cat.id)==0) dao.deleteCategory(cat.id) else deleteCategoryError=true};dialog=""}) }
         if(deleteCategoryError) AlertDialog(onDismissRequest={deleteCategoryError=false},title={Text("Категория используется")},text={Text("Сначала удалите операции этой категории. Так вы не потеряете историю финансов.")},confirmButton={TextButton(onClick={deleteCategoryError=false}) {Text("Понятно")}})
         if(dialog=="transaction") TransactionDialog(categories,income,editingTransaction,savingTransaction,transactionError,
             onDismiss={if(!savingTransaction) dialog=""},onSave={cat,amount,date,note ->
@@ -159,23 +167,29 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable fun CategoryDialog(onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
-    CategoryEditor(null,onDismiss,onSave)
+@Composable fun CategoryDialog(savedColors:List<Long>,onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
+    CategoryEditor(null,savedColors,onDismiss,onSave)
 }
 
 @Composable internal fun CategoryAvatar(emoji: String, color:Long = 0xFF788CFF) {
     Box(Modifier.size(46.dp).background(Color(color).copy(alpha=0.18f),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center) {Text(emoji,fontSize=25.sp)}
 }
 
-@Composable private fun EditCategoryDialog(category:Category,onDismiss:()->Unit,onSave:(String,String,Long)->Unit,onDelete:()->Unit) {
-    CategoryEditor(category,onDismiss,{n,e,_,c -> onSave(n,e,c)})
+@Composable private fun EditCategoryDialog(category:Category,savedColors:List<Long>,onDismiss:()->Unit,onSave:(String,String,Long)->Unit,onDelete:()->Unit) {
+    CategoryEditor(category,savedColors,onDismiss,{n,e,_,c -> onSave(n,e,c)})
 }
 
-@Composable private fun CategoryEditor(category:Category?,onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
+@Composable private fun CategoryEditor(category:Category?,savedColors:List<Long>,onDismiss:()->Unit,onSave:(String,String,Boolean,Long)->Unit) {
     var name by remember { mutableStateOf(category?.name ?: "") }
     var emoji by remember { mutableStateOf(category?.emoji ?: "💳") }
     var income by rememberSaveable { mutableStateOf(category?.income ?: false) }
-    var color by remember { mutableLongStateOf(category?.color ?: 0xFF788CFF) }
+    var color by rememberSaveable { mutableLongStateOf(category?.color ?: 0xFF788CFF) }
+    var hex by rememberSaveable { mutableStateOf(formatHex(color)) }
+    val parsed = parseHex(hex)
+    fun selectColor(value: Long) {
+        color = value
+        hex = formatHex(value)
+    }
     AlertDialog(onDismissRequest=onDismiss,title={Text(if(category==null) "Новая категория" else "Редактировать категорию")},text={
         Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             CategoryAvatar(emoji,color)
@@ -184,24 +198,54 @@ class MainActivity : ComponentActivity() {
             OutlinedTextField(name,{name=it.take(60)},label={Text("Название")},placeholder={Text("Погашение долга")},singleLine=true)
             IconPicker(emoji) {emoji=it}
             Text("Цвет",style=MaterialTheme.typography.labelMedium)
-            val palette=listOf(0xFF788CFF,0xFF47C5AE,0xFFFFB45E,0xFFF07E98,0xFFB68AEB,0xFF65B6EE,0xFFD2B967,0xFF92B870)
-            palette.chunked(4).forEach { row -> Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {row.forEach { value ->
-                Box(Modifier.size(48.dp).background(Color(value),RoundedCornerShape(16.dp)).clickable {color=value},contentAlignment=Alignment.Center) {
-                    if(color==value) Icon(Icons.Rounded.Check,"Выбранный цвет",tint=Color.Black)
-                }
-            }} }
-            CustomColorPicker(color) { color = it }
+            ColorSwatches(standardColors, color, ::selectColor)
+            if (savedColors.isNotEmpty()) {
+                Text("Мои цвета", style = MaterialTheme.typography.titleSmall)
+                ColorSwatches(savedColors, color, ::selectColor)
+            }
+            CustomColorPicker(color, hex, parsed != null, onHexChange = { draft ->
+                hex = draft
+                parseHex(draft)?.let { color = it }
+            }, onChange = ::selectColor)
         }
-    },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(name.trim(),emoji,income,color)}){Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
+    },confirmButton={TextButton(enabled=name.isNotBlank() && parsed != null,onClick={onSave(name.trim(),emoji,income,requireNotNull(parsed))}){Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
 }
 
-@Composable private fun CustomColorPicker(color: Long, onChange: (Long) -> Unit) {
+private val standardColors = listOf(0xFF788CFF,0xFF47C5AE,0xFFFFB45E,0xFFF07E98,0xFFB68AEB,0xFF65B6EE,0xFFD2B967,0xFF92B870)
+
+@Composable private fun ColorSwatches(values: List<Long>, selected: Long, onSelect: (Long) -> Unit) {
+    values.chunked(4).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { value ->
+                Surface(onClick = { onSelect(value) }, color = Color(value), shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = formatHex(value) }) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (selected == value) Icon(Icons.Rounded.Check, "Выбранный цвет")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatHex(color: Long) = String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF)
+private val hexPattern = Regex("#?[0-9A-Fa-f]{6}")
+internal fun parseHex(input: String): Long? {
+    val code = input.trim()
+    if (!hexPattern.matches(code)) return null
+    return 0xFF000000L or code.removePrefix("#").toLong(16)
+}
+
+@Composable private fun CustomColorPicker(color: Long, hex: String, valid: Boolean, onHexChange: (String) -> Unit, onChange: (Long) -> Unit) {
     Text("Свой цвет", style = MaterialTheme.typography.titleSmall)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Surface(color = Color(color), shape = RoundedCornerShape(12.dp), modifier = Modifier.size(44.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {}
         Spacer(Modifier.width(12.dp))
-        Text(String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF))
+        OutlinedTextField(value = hex, onValueChange = onHexChange, singleLine = true,
+            label = { Text("HEX-код") }, placeholder = { Text("#33AACC") },
+            isError = !valid, supportingText = { if (!valid) Text("Введи 6 символов: 0–9 или A–F") })
     }
     listOf("Красный" to 16, "Зелёный" to 8, "Синий" to 0).forEach { (label, shift) ->
         val channel = (color shr shift) and 255L
