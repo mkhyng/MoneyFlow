@@ -29,3 +29,18 @@ jobs:
         with:
           name: MoneyFlow-test-results
           path: MoneyFlow/app/build/reports/tests/
+
+  signed-apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify published 3.2.1 APK
+        run: |
+          echo 'e77b227918a9ef3f4eee5249d73e91db0d508b150b81baf7c745f8126e4db363  downloads/MoneyFlow-3.2.1.apk' | sha256sum --check
+          python3 scripts/verify_update.py downloads/MoneyFlow-3.2.apk downloads/MoneyFlow-3.2.1.apk --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoneyFlow-3.2.1-APK
+          path: downloads/MoneyFlow-3.2.1.apk
+          if-no-files-found: error
