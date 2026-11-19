@@ -1,5 +1,7 @@
 package com.example.moneyflow
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -188,8 +190,31 @@ class MainActivity : ComponentActivity() {
                     if(color==value) Icon(Icons.Rounded.Check,"Выбранный цвет",tint=Color.Black)
                 }
             }} }
+            CustomColorPicker(color) { color = it }
         }
     },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={onSave(name.trim(),emoji,income,color)}){Text("Сохранить")}},dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
+}
+
+@Composable private fun CustomColorPicker(color: Long, onChange: (Long) -> Unit) {
+    Text("Свой цвет", style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = Color(color), shape = RoundedCornerShape(12.dp), modifier = Modifier.size(44.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {}
+        Spacer(Modifier.width(12.dp))
+        Text(String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF))
+    }
+    listOf("Красный" to 16, "Зелёный" to 8, "Синий" to 0).forEach { (label, shift) ->
+        val channel = (color shr shift) and 255L
+        Column {
+            Text("$label · $channel", style = MaterialTheme.typography.labelMedium)
+            Slider(value = channel.toFloat(), valueRange = 0f..255f,
+                modifier = Modifier.semantics { contentDescription = label },
+                onValueChange = { value ->
+                    val component = Math.round(value).toLong() shl shift
+                    onChange((color and (255L shl shift).inv()) or component)
+                })
+        }
+    }
 }
 
 @Composable private fun IconPicker(selected:String,onSelect:(String)->Unit) {

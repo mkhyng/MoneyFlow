@@ -110,12 +110,14 @@ private fun amount(cents:Long,currency:String)=String.format(Locale("ru"),"%,.2f
         }
         Text("Динамика за 6 месяцев",fontSize=21.sp,fontWeight=FontWeight.Bold)
         val map=categories.associateBy {it.id}
-        val months=(5 downTo 0).map {selected.minusMonths(it.toLong())}
+        val activeMonths = transactions.mapTo(mutableSetOf()) { it.date.take(7) }
+        val months = (0..5).map { selected.minusMonths(it.toLong()) }.filter { it.toString() in activeMonths }
         val pairs=months.map {m -> val tx=transactions.filter {it.date.startsWith(m.toString())};
             tx.filter {map[it.categoryId]?.income==true}.sumOf {it.amountCents} to tx.filter {map[it.categoryId]?.income==false}.sumOf {it.amountCents}}
-        val maximum=pairs.maxOf {maxOf(it.first,it.second)}.coerceAtLeast(1)
+        val maximum=(pairs.maxOfOrNull { maxOf(it.first,it.second) } ?: 0L).coerceAtLeast(1)
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp)) {Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Text("● Доходы",color=Color(0xFF47C5AE));Text("● Расходы",color=Color(0xFFF07E98))
+            if (months.isEmpty()) Text("За эти шесть месяцев операций нет")
+            else Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Text("● Доходы",color=Color(0xFF47C5AE));Text("● Расходы",color=Color(0xFFF07E98)) }
             months.forEachIndexed {i,m -> val (earned,spent)=pairs[i]
                 Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text(m.format(DateTimeFormatter.ofPattern("LLL yyyy",Locale("ru"))))
