@@ -67,6 +67,25 @@ private val green = Color(0xFF15976C)
 private val red = Color(0xFFE45465)
 private fun money(cents: Long, currency: String): String = String.format(Locale.US, "%,.2f %s", cents / 100.0, currency)
 
+internal data class HomeTotals(val balance: Long, val earned: Long, val spent: Long)
+
+internal fun homeTotals(entries: List<Transaction>, categories: Map<Long, Category>, today: LocalDate): HomeTotals {
+    val cutoff = today.toString()
+    val monthStart = today.withDayOfMonth(1).toString()
+    var balance = 0L
+    var earned = 0L
+    var spent = 0L
+    for (entry in entries) {
+        if (entry.date > cutoff) continue
+        val category = categories[entry.categoryId] ?: continue
+        balance += if (category.income) entry.amountCents else -entry.amountCents
+        if (entry.date >= monthStart) {
+            if (category.income) earned += entry.amountCents else spent += entry.amountCents
+        }
+    }
+    return HomeTotals(balance, earned, spent)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,10 +133,9 @@ class MainActivity : ComponentActivity() {
             listOf("💼" to "Зарплата", "💻" to "Подработка", "📈" to "Инвестиции", "🎁" to "Подарки", "💰" to "Другое").forEach { (e,n) -> dao.addCategory(Category(name=n,emoji=e,income=true)) }
         }
     }
-    val current = transactions.filter { it.date.startsWith(month) }
+    val today = LocalDate.now()
     val categoryMap = categories.associateBy { it.id }
-    val earned = current.filter { categoryMap[it.categoryId]?.income == true }.sumOf { it.amountCents }
-    val spent = current.filter { categoryMap[it.categoryId]?.income == false }.sumOf { it.amountCents }
+    val totals = homeTotals(transactions, categoryMap, today)
     val surface = if (darkMode) nightSurface else Color.White
     val background = if (darkMode) night else pale
     val foreground = if (darkMode) Color(0xFFF2F4FC) else ink
@@ -133,7 +151,7 @@ class MainActivity : ComponentActivity() {
                     0 -> {
                         TransactionList(transactions,categoryMap,currency,surface,onEdit=editTransaction,onDelete={ id -> scope.launch { dao.deleteTransaction(id) } }, header={
                         Spacer(Modifier.height(10.dp))
-                        Card(colors=CardDefaults.cardColors(containerColor=blue),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(22.dp)) { Text("Баланс за $month",color=Color.White.copy(alpha=.8f)); Spacer(Modifier.height(8.dp)); Text(money(earned-spent,currency),fontSize=29.sp,fontWeight=FontWeight.Bold,color=Color.White); Spacer(Modifier.height(20.dp)); Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) { Column { Text("↗ Доходы",color=Color.White.copy(alpha=.8f)); Text(money(earned,currency),color=Color.White,fontWeight=FontWeight.Bold) }; Column { Text("↘ Расходы",color=Color.White.copy(alpha=.8f)); Text(money(spent,currency),color=Color.White,fontWeight=FontWeight.Bold) } } } }
+                        Card(colors=CardDefaults.cardColors(containerColor=blue),shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(22.dp)) { Text("Общий баланс",color=Color.White.copy(alpha=.8f)); Spacer(Modifier.height(8.dp)); Text(money(totals.balance,currency),fontSize=29.sp,fontWeight=FontWeight.Bold,color=Color.White); Spacer(Modifier.height(20.dp)); Row(horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()) { Column { Text("Доходы за месяц",color=Color.White.copy(alpha=.8f)); Text(money(totals.earned,currency),color=Color.White,fontWeight=FontWeight.Bold) }; Column { Text("Расходы за месяц",color=Color.White.copy(alpha=.8f)); Text(money(totals.spent,currency),color=Color.White,fontWeight=FontWeight.Bold) } } } }
                         Spacer(Modifier.height(16.dp)); Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) { Button(onClick={editingTransaction=null;transactionError=null;income=false;dialog="transaction"},modifier=Modifier.weight(1f)) {Text("− Расход")}; Button(onClick={editingTransaction=null;transactionError=null;income=true;dialog="transaction"},modifier=Modifier.weight(1f),colors=ButtonDefaults.buttonColors(containerColor=green)) {Text("+ Доход")} }
                         Spacer(Modifier.height(22.dp)); Text("Журнал операций",fontWeight=FontWeight.Bold,fontSize=19.sp,color=foreground)
                         })

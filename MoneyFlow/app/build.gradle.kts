@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.example.moneyflow"
     compileSdk = 35
-    defaultConfig { applicationId = "com.example.moneyflow"; minSdk = 26; targetSdk = 35; versionCode = 6; versionName = "3.2.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.example.moneyflow"; minSdk = 26; targetSdk = 35; versionCode = 7; versionName = "3.2.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("persistent") {
             val keyPath = providers.environmentVariable("MONEYFLOW_KEYSTORE").orNull
