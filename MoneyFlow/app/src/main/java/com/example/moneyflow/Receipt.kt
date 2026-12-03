@@ -2,18 +2,20 @@ package com.example.moneyflow
 
 import java.math.BigDecimal
 import java.util.Locale
+import java.util.regex.Pattern
 
 internal data class ReceiptItem(val name: String, val price: Long)
 internal data class Receipt(val items: List<ReceiptItem>, val total: Long?, val categoryId: Long?) {
     fun comment() = items.joinToString("\n") {
-        "${it.name} — ${BigDecimal.valueOf(it.price, 2).toPlainString()}"
+        "${translateReceiptName(it.name)} — ${BigDecimal.valueOf(it.price, 2).toPlainString()}"
     }
 }
 
 private val priceAtEnd = Regex("""(?<![\d.,-])(\d+(?:[ \u00A0]\d{3})*[.,]\d{2})\s*(?:TJS|RUB|USD|сомони|сом\.?|руб\.?|₽|\$)?\s*$""", RegexOption.IGNORE_CASE)
-private val totalLabel = Regex("""^(?:итого|к оплате|всего(?: к оплате)?|ҳамагӣ|маблағи умумӣ|ҷамъ|grand total|amount due|total)(?=\s|:|=|$)""", RegexOption.IGNORE_CASE)
-private val metadata = Regex("""^(?:и[нн]н|н[дд]с|андоз|чек|касс[аи]|сдача|наличными|безналич|оплата|покупатель|продавец|терминал|карт[аой]|скидка|подытог|сумма|cash|change|card|tax|vat|discount|subtotal|receipt|payment)(?=\b|:|$)""", RegexOption.IGNORE_CASE)
+private val totalLabel = Regex("""^(?:итого|к оплате|всего(?: к оплате)?|[ҳхх]амаг[ӣиі]|маблағи умумӣ|ҷамъ|grand total|amount due|total)(?=\s|:|=|$)""", RegexOption.IGNORE_CASE)
+private val metadata = Regex("""^(?:инн|ндс|андоз|на[қк]д[ӣи]|[ғг]айрина[қк]д[ӣи]|ба[қк]ия|меъ[ёе]ри|мабла[ғг]и|расиди|хазинадор|таърих|амали[ёе]т|мол|хизматрасон[ӣи]|чек|касс[аи]|сдача|наличными|безналич|оплата|покупатель|продавец|терминал|карт[аой]|скидка|подытог|сумма|cash|change|card|tax|vat|discount|subtotal|receipt|payment)(?=\b|:|$)""", RegexOption.IGNORE_CASE)
 private val letters = Regex("""\p{L}""")
+private val quantityLine = Regex("""^(?:\d+[.,]\d{2}\s*[*×xх]|[*×xх]\s*\d|\d+\s*[xх×]\s*\d)""", RegexOption.IGNORE_CASE)
 private val barcode = Regex("""^\s*\d{8,14}\s+""")
 
 internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
@@ -43,7 +45,7 @@ internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
         }
         if (total == null) {
             val label = line.substring(0, match.range.first).replace(barcode, "").trim(' ', '=', ':', '-', '·')
-            val name = label.takeIf { letters.containsMatchIn(it) }
+            val name = label.takeIf { letters.containsMatchIn(it) && !quantityLine.containsMatchIn(it) }
                 ?: nameOnPreviousLine?.takeIf { label.isEmpty() || label.any(Char::isDigit) }
             if (name != null) items += ReceiptItem(name, price)
         }
@@ -55,7 +57,7 @@ internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
 private data class ReceiptRule(val categoryWords: List<String>, val clues: List<String>)
 private val receiptRules = listOf(
     ReceiptRule(listOf("продукт", "супермаркет", "grocer", "хӯроквор"), listOf("молоко", "хлеб", "сыр", "яблок", "банан", "яйц", "кефир", "масло", "супермаркет", "шир", "нон", "milk", "bread", "eggs")),
-    ReceiptRule(listOf("кафе", "ресторан", "кофе", "dining"), listOf("кафе", "ресторан", "кофе", "латте", "пицца", "шаурма", "бариста", "cafe", "coffee", "pizza")),
+    ReceiptRule(listOf("кафе", "ресторан", "кофе", "dining"), listOf("кафе", "ресторан", "кофе", "латте", "пицца", "шаурма", "бариста", "cafe", "coffee", "pizza", "комбо", "обслуживание", "компот", "оши", "ошхона", "тарабхона", "service charge")),
     ReceiptRule(listOf("здоров", "аптек", "лекар", "health", "дорухона"), listOf("аптека", "таблет", "парацетамол", "ибупрофен", "дорухона", "pharmacy")),
     ReceiptRule(listOf("транспорт", "топливо", "такси", "авто", "transport"), listOf("бензин", "дизель", "топливо", "такси", "аи-95", "fuel", "taxi", "сӯзишворӣ")),
     ReceiptRule(listOf("одежд", "обув", "clothing"), listOf("футболка", "джинсы", "куртка", "ботинки", "кроссовки", "shirt", "jeans"))
@@ -75,3 +77,32 @@ private fun suggestReceiptCategory(text: String, items: List<ReceiptItem>, categ
     val best = ranked.firstOrNull()?.takeIf { it.second > (ranked.getOrNull(1)?.second ?: 0) }
     return best?.first
 }
+
+
+private val receiptTranslations = mapOf(
+    "оши тоҷики" to "таджикский плов", "оши тоҷикӣ" to "таджикский плов",
+    "оши" to "плов", "ош" to "плов", "хизматрасонӣ" to "обслуживание",
+    "шир" to "молоко", "нон" to "хлеб", "тухм" to "яйца", "панир" to "сыр",
+    "шакар" to "сахар", "намак" to "соль", "биринҷ" to "рис", "равған" to "масло",
+    "гӯшт" to "мясо", "мурғ" to "курица", "моҳӣ" to "рыба", "себ" to "яблоко",
+    "картошка" to "картофель", "пиёз" to "лук", "об" to "вода", "чой" to "чай",
+    "қаҳва" to "кофе", "шарбат" to "сок", "яхмос" to "мороженое", "шӯрбо" to "суп",
+    "service charge" to "обслуживание", "mineral water" to "минеральная вода",
+    "orange juice" to "апельсиновый сок", "french fries" to "картофель фри",
+    "ice cream" to "мороженое", "whole milk" to "цельное молоко",
+    "milk" to "молоко", "bread" to "хлеб", "eggs" to "яйца", "cheese" to "сыр",
+    "butter" to "масло", "sugar" to "сахар", "salt" to "соль", "rice" to "рис",
+    "chicken" to "курица", "beef" to "говядина", "fish" to "рыба",
+    "apple" to "яблоко", "apples" to "яблоки", "banana" to "банан",
+    "water" to "вода", "tea" to "чай", "coffee" to "кофе", "latte" to "латте",
+    "pizza" to "пицца", "burger" to "бургер", "combo" to "комбо",
+    "soup" to "суп", "salad" to "салат", "juice" to "сок", "fuel" to "топливо"
+)
+private val receiptTerms = Regex(
+    receiptTranslations.keys.sortedByDescending(String::length).joinToString("|", "(?<![\\p{L}])(?:", ")(?![\\p{L}])") { Pattern.quote(it) },
+    RegexOption.IGNORE_CASE
+)
+
+internal fun translateReceiptName(name: String): String = receiptTerms.replace(name) {
+    receiptTranslations.getValue(it.value.lowercase(Locale.ROOT))
+}.replaceFirstChar { it.titlecase(Locale.forLanguageTag("ru")) }
