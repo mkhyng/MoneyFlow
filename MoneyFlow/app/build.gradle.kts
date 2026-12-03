@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.example.moneyflow"
     compileSdk = 35
-    defaultConfig { applicationId = "com.example.moneyflow"; minSdk = 26; targetSdk = 35; versionCode = 7; versionName = "3.2.2"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "com.example.moneyflow"; minSdk = 26; targetSdk = 35; versionCode = 8; versionName = "3.3.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("persistent") {
             val keyPath = providers.environmentVariable("MONEYFLOW_KEYSTORE").orNull
@@ -26,6 +26,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("junit:junit:4.13.2")

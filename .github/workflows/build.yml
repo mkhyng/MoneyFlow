@@ -35,12 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify published 3.2.2 APK
+      - name: Verify published 3.3.0 APK
         run: |
-          echo 'd8b6116a23a96f65f4c76e3922732b80d7757b7b2e70c6cbff0fae6f56f744bf  downloads/MoneyFlow-3.2.2.apk' | sha256sum --check
-          python3 scripts/verify_update.py downloads/MoneyFlow-3.2.1.apk downloads/MoneyFlow-3.2.2.apk --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+          cat downloads/3.3.0/part-* > downloads/MoneyFlow-3.3.0.apk
+          echo '043755fa5a28a9102f19e467209e2c5c47d43d394ca6a1c1978293bdd338f1a2  downloads/MoneyFlow-3.3.0.apk' | sha256sum --check
+          python3 scripts/verify_update.py downloads/MoneyFlow-3.2.2.apk downloads/MoneyFlow-3.3.0.apk --build-tools "$ANDROID_HOME/build-tools/35.0.0"
       - uses: actions/upload-artifact@v4
         with:
-          name: MoneyFlow-3.2.2-APK
-          path: downloads/MoneyFlow-3.2.2.apk
+          name: MoneyFlow-3.3.0-APK
+          path: downloads/MoneyFlow-3.3.0.apk
           if-no-files-found: error

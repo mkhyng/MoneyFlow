@@ -1,6 +1,11 @@
 package com.example.moneyflow
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,6 +14,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,25 +117,112 @@ private fun formattedAmount(cents: Long, currency: String) =
     val chosen=options.firstOrNull {it.id==selected} ?: if(selected==-1L) options.firstOrNull() else null
     val cents=parseAmountCents(amount)
     val validDate=runCatching { LocalDate.parse(date) }.getOrNull()?.toString()==date
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestCategories by rememberUpdatedState(categories)
+    var scanning by remember { mutableStateOf(false) }
+    var scanStatus by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun scan(uri: Uri, temporaryFile: File? = null) {
+        scanning = true
+        scanStatus = null
+        scope.launch {
+            try {
+                val text = withContext(Dispatchers.IO) { readReceiptText(context, uri) }
+                val receipt = parseReceipt(text, latestCategories)
+                if (receipt.items.isEmpty() && receipt.total == null) {
+                    scanStatus = "Не удалось найти позиции и итог. Сфотографируй чек целиком при хорошем освещении."
+                    return@launch
+                }
+                receipt.total?.let { amount = BigDecimal.valueOf(it, 2).toPlainString() }
+                if (receipt.items.isNotEmpty()) note = listOf(note, receipt.comment()).filter { it.isNotBlank() }.joinToString("\n")
+                selected = receipt.categoryId ?: -2L
+                scanStatus = buildList {
+                    add("Распознано позиций: ${receipt.items.size}. Проверь чек перед сохранением.")
+                    if (receipt.total == null) add("Введи итоговую сумму.")
+                    if (receipt.categoryId == null) add("Выбери категорию.")
+                }.joinToString(" ")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                scanStatus = "Не удалось обработать фото. Попробуй другой снимок."
+            } finally {
+                temporaryFile?.delete()
+                scanning = false
+            }
+        }
+    }
+
+    val pickReceipt = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { scan(it) }
+    }
+    val captureReceipt = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val photo = cameraFile?.let(::File)
+        cameraFile = null
+        if (photo != null) {
+            if (captured) scan(FileProvider.getUriForFile(context, "${context.packageName}.receipts", photo), photo)
+            else photo.delete()
+        }
+    }
+    fun openCamera() {
+        try {
+            val folder = File(context.cacheDir, "receipts")
+            check(folder.isDirectory || folder.mkdirs())
+            val photo = File.createTempFile("receipt-", ".jpg", folder)
+            cameraFile = photo.absolutePath
+            captureReceipt.launch(FileProvider.getUriForFile(context, "${context.packageName}.receipts", photo))
+        } catch (_: Exception) {
+            cameraFile?.let { File(it).delete() }
+            cameraFile = null
+            scanStatus = "Камера недоступна. Можно выбрать фото чека."
+        }
+    }
     AlertDialog(onDismissRequest={if(!saving) onDismiss()},title={Text(if(initial==null) "Добавить операцию" else "Редактировать операцию")},text={
         Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row {
-                FilterChip(selected=!income,onClick={income=false;selected=-1},enabled=!saving,label={Text("Расход")})
+                FilterChip(selected=!income,onClick={income=false;selected=-1},enabled=!saving && !scanning,label={Text("Расход")})
                 Spacer(Modifier.width(10.dp))
-                FilterChip(selected=income,onClick={income=true;selected=-1},enabled=!saving,label={Text("Доход")})
+                FilterChip(selected=income,onClick={income=true;selected=-1},enabled=!saving && !scanning,label={Text("Доход")})
             }
-            OutlinedTextField(amount,{amount=it},modifier=Modifier.testTag("transaction-amount"),label={Text("Сумма")},enabled=!saving,singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=amount.isNotBlank()&&cents==null,supportingText={if(amount.isNotBlank()&&cents==null) Text("Укажи положительную сумму, до 2 знаков после запятой")})
-            OutlinedTextField(date,{date=it},modifier=Modifier.testTag("transaction-date"),label={Text("Дата (ГГГГ-ММ-ДД)")},enabled=!saving,singleLine=true,isError=!validDate)
-            OutlinedTextField(note,{note=it},modifier=Modifier.testTag("transaction-note"),label={Text("Комментарий")},enabled=!saving,minLines=2)
+            if (!income && initial == null) {
+                OutlinedButton(onClick = ::openCamera, enabled = !saving && !scanning, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сканировать чек камерой")
+                }
+                TextButton(onClick = { pickReceipt.launch("image/*") }, enabled = !saving && !scanning) {
+                    Text("Выбрать фото чека")
+                }
+                if (scanning) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                scanStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            OutlinedTextField(amount,{amount=it},modifier=Modifier.testTag("transaction-amount"),label={Text("Сумма")},enabled=!saving && !scanning,singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=amount.isNotBlank()&&cents==null,supportingText={if(amount.isNotBlank()&&cents==null) Text("Укажи положительную сумму, до 2 знаков после запятой")})
+            OutlinedTextField(date,{date=it},modifier=Modifier.testTag("transaction-date"),label={Text("Дата (ГГГГ-ММ-ДД)")},enabled=!saving && !scanning,singleLine=true,isError=!validDate)
+            OutlinedTextField(note,{note=it},modifier=Modifier.testTag("transaction-note"),label={Text("Комментарий")},enabled=!saving && !scanning,minLines=2)
             Text("Категория",fontWeight=FontWeight.Medium)
             options.forEach { cat ->
-                Row(Modifier.fillMaxWidth().clickable(enabled=!saving) {selected=cat.id}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                    RadioButton(selected=chosen?.id==cat.id,onClick={selected=cat.id},enabled=!saving)
-                    Text("${cat.emoji} ${cat.name}")
+                val active = chosen?.id == cat.id
+                val colors = MaterialTheme.colorScheme
+                Surface(
+                    modifier = Modifier.fillMaxWidth().selectable(
+                        selected = active, enabled = !saving && !scanning,
+                        role = Role.Button, onClick = { selected = cat.id }
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (active) colors.primaryContainer else colors.surfaceVariant,
+                    contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
+                ) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CategoryAvatar(cat.emoji, cat.color)
+                        Spacer(Modifier.width(12.dp))
+                        Text(cat.name, Modifier.weight(1f), fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        if (active) Icon(Icons.Rounded.Check, contentDescription = null)
+                    }
                 }
             }
             if(options.isEmpty()) Text("Сначала добавь категорию для этого типа операций")
             if(error!=null) Text(error,color=MaterialTheme.colorScheme.error)
         }
-    },confirmButton={TextButton(enabled=!saving&&cents!=null&&chosen!=null&&validDate,onClick={onSave(chosen!!.id,cents!!,date,note.trim())}) {Text(if(saving) "Сохраняем…" else if(initial==null) "Добавить" else "Сохранить")}},dismissButton={TextButton(enabled=!saving,onClick=onDismiss) {Text("Отмена")}})
+    },confirmButton={TextButton(enabled=!saving && !scanning&&cents!=null&&chosen!=null&&validDate,onClick={onSave(chosen!!.id,cents!!,date,note.trim())}) {Text(if(saving) "Сохраняем…" else if(initial==null) "Добавить" else "Сохранить")}},dismissButton={TextButton(enabled=!saving && !scanning,onClick=onDismiss) {Text("Отмена")}})
 }
