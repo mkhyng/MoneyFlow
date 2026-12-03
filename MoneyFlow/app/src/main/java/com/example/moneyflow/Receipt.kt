@@ -14,7 +14,7 @@ internal data class Receipt(val items: List<ReceiptItem>, val total: Long?, val 
 private val priceAtEnd = Regex("""(?<![\d.,-])(\d+(?:[ \u00A0]\d{3})*[.,]\d{2})\s*(?:TJS|RUB|USD|сомони|сом\.?|руб\.?|₽|\$)?\s*$""", RegexOption.IGNORE_CASE)
 private val totalLabel = Regex("""^(?:итого|к оплате|всего(?: к оплате)?|[ҳх](?:амаг|анаг)[ӣиі]|маблағи умумӣ|ҷамъ|grand total|amount due|total)(?=\s|:|=|$)""", RegexOption.IGNORE_CASE)
 private val metadata = Regex("""^(?:инн|ндс|андоз|(?:на[қк]д[ӣи]|накля|ная)|[ғг]айри(?:на[қк]д[ӣи]|накля|ная)|[бр]а[қк]ия|меъ[ёе]ри|мабла[ғг]и|расиди|хазинадор|таърих|амали[ёе]т|мол|хизматрасон[ӣи]|чек|касс[аи]|сдача|наличными|безналич|оплата|покупатель|продавец|терминал|карт[аой]|скидка|подытог|сумма|cash|change|card|tax|vat|discount|subtotal|receipt|payment)(?=\b|:|$)""", RegexOption.IGNORE_CASE)
-private val paymentLine = Regex("""^(?:на[қк]д[ӣи]|накля|ная|наличными|cash)\s*[:;]""", RegexOption.IGNORE_CASE)
+private val paymentLine = Regex("""^(?:на[қк]д[ӣи]|накля|ная|наличными|cash|[ғг]айрина[қк][дй][ӣи]|[бр]а[қк]ия)\s*[:,;]""", RegexOption.IGNORE_CASE)
 private val letters = Regex("""\p{L}""")
 private val numericValue = Regex("""\d+[.,]\d{2}""")
 private val quantityLine = Regex("""^(?:\d+[.,]\d{2}\s*[*×xх]|[*×xх]\s*\d|\d+\s*[xх×]\s*\d)""", RegexOption.IGNORE_CASE)
