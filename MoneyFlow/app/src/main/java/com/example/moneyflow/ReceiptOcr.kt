@@ -10,7 +10,7 @@ internal fun readReceiptText(context: Context, uri: Uri): String {
     val folder = File(context.filesDir, "receipt-ocr-v1")
     val models = File(folder, "tessdata")
     check(models.isDirectory || models.mkdirs())
-    val languages = listOf("rus", "eng", "tgk")
+    val languages = listOf("tgk", "rus", "eng")
     synchronized(ReceiptModelsLock) {
         for (language in languages) {
             val name = "$language.traineddata"
@@ -44,19 +44,46 @@ internal fun readReceiptText(context: Context, uri: Uri): String {
             android.graphics.BitmapFactory.decodeStream(it, null, options)
         })
     }
+    val paper = cropReceiptWidth(image)
     try {
         val tess = TessBaseAPI()
         try {
             check(tess.init(folder.absolutePath, languages.joinToString("+")))
             tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
-            tess.setImage(image)
-            return tess.utF8Text.orEmpty()
+            tess.setImage(paper)
+            return tess.getUTF8Text().orEmpty()
         } finally {
             tess.recycle()
         }
     } finally {
+        if (paper !== image) paper.recycle()
         image.recycle()
     }
 }
 
 private object ReceiptModelsLock
+
+// Detect the paper across the middle of the image to exclude the table on either side.
+private fun cropReceiptWidth(image: android.graphics.Bitmap): android.graphics.Bitmap {
+    val preview = android.graphics.Bitmap.createScaledBitmap(image, 100, 100, true)
+    val bright = try {
+        BooleanArray(100) { x ->
+            (30..74).count { y ->
+                val color = preview.getPixel(x, y)
+                val r = (color shr 16) and 255
+                val g = (color shr 8) and 255
+                val b = color and 255
+                val low = minOf(r, g, b)
+                low >= 148 && maxOf(r, g, b) - low <= 34
+            } >= 29
+        }
+    } finally {
+        if (preview !== image) preview.recycle()
+    }
+    val center = (35..65).firstOrNull { bright[it] && (it-4..it+4).all { x -> bright[x] } } ?: return image
+    val start = (center downTo 0).firstOrNull { !bright[it] }?.let { (it - 2).coerceAtLeast(0) } ?: 0
+    val end = (center..99).firstOrNull { !bright[it] }?.let { (it + 3).coerceAtMost(100) } ?: 100
+    if (end - start !in 30..94) return image
+    val x = image.width * start / 100
+    return android.graphics.Bitmap.createBitmap(image, x, image.width * end / 100 - x, image.height)
+}

@@ -12,8 +12,9 @@ internal data class Receipt(val items: List<ReceiptItem>, val total: Long?, val 
 }
 
 private val priceAtEnd = Regex("""(?<![\d.,-])(\d+(?:[ \u00A0]\d{3})*[.,]\d{2})\s*(?:TJS|RUB|USD|сомони|сом\.?|руб\.?|₽|\$)?\s*$""", RegexOption.IGNORE_CASE)
-private val totalLabel = Regex("""^(?:итого|к оплате|всего(?: к оплате)?|[ҳхх]амаг[ӣиі]|маблағи умумӣ|ҷамъ|grand total|amount due|total)(?=\s|:|=|$)""", RegexOption.IGNORE_CASE)
-private val metadata = Regex("""^(?:инн|ндс|андоз|на[қк]д[ӣи]|[ғг]айрина[қк]д[ӣи]|ба[қк]ия|меъ[ёе]ри|мабла[ғг]и|расиди|хазинадор|таърих|амали[ёе]т|мол|хизматрасон[ӣи]|чек|касс[аи]|сдача|наличными|безналич|оплата|покупатель|продавец|терминал|карт[аой]|скидка|подытог|сумма|cash|change|card|tax|vat|discount|subtotal|receipt|payment)(?=\b|:|$)""", RegexOption.IGNORE_CASE)
+private val totalLabel = Regex("""^(?:итого|к оплате|всего(?: к оплате)?|[ҳх](?:амаг|анаг)[ӣиі]|маблағи умумӣ|ҷамъ|grand total|amount due|total)(?=\s|:|=|$)""", RegexOption.IGNORE_CASE)
+private val metadata = Regex("""^(?:инн|ндс|андоз|(?:на[қк]д[ӣи]|накля|ная)|[ғг]айри(?:на[қк]д[ӣи]|накля|ная)|[бр]а[қк]ия|меъ[ёе]ри|мабла[ғг]и|расиди|хазинадор|таърих|амали[ёе]т|мол|хизматрасон[ӣи]|чек|касс[аи]|сдача|наличными|безналич|оплата|покупатель|продавец|терминал|карт[аой]|скидка|подытог|сумма|cash|change|card|tax|vat|discount|subtotal|receipt|payment)(?=\b|:|$)""", RegexOption.IGNORE_CASE)
+private val paymentLine = Regex("""^(?:на[қк]д[ӣи]|накля|ная|наличными|cash)\s*[:;]""", RegexOption.IGNORE_CASE)
 private val letters = Regex("""\p{L}""")
 private val quantityLine = Regex("""^(?:\d+[.,]\d{2}\s*[*×xх]|[*×xх]\s*\d|\d+\s*[xх×]\s*\d)""", RegexOption.IGNORE_CASE)
 private val barcode = Regex("""^\s*\d{8,14}\s+""")
@@ -21,6 +22,8 @@ private val barcode = Regex("""^\s*\d{8,14}\s+""")
 internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
     val items = mutableListOf<ReceiptItem>()
     var total: Long? = null
+    var paid: Long? = null
+    var paymentSection = false
     var pendingTotal = false
     var nameOnPreviousLine: String? = null
     for (raw in text.lineSequence()) {
@@ -35,6 +38,10 @@ internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
             nameOnPreviousLine = null
             continue
         }
+        if (paymentLine.containsMatchIn(line)) {
+            paid = price
+            paymentSection = true
+        }
         if (metadata.containsMatchIn(line)) {
             nameOnPreviousLine = null
             continue
@@ -43,15 +50,18 @@ internal fun parseReceipt(text: String, categories: List<Category>): Receipt {
             nameOnPreviousLine = line.takeIf { letters.containsMatchIn(it) && it.length in 3..100 }
             continue
         }
-        if (total == null) {
+        if (total == null && !paymentSection) {
             val label = line.substring(0, match.range.first).replace(barcode, "").trim(' ', '=', ':', '-', '·')
-            val name = label.takeIf { letters.containsMatchIn(it) && !quantityLine.containsMatchIn(it) }
+            val isQuantity = quantityLine.containsMatchIn(label) ||
+                (label.firstOrNull()?.isDigit() == true && '=' in line)
+            val name = label.takeIf { letters.containsMatchIn(it) && !isQuantity }
                 ?: nameOnPreviousLine?.takeIf { label.isEmpty() || label.any(Char::isDigit) }
             if (name != null) items += ReceiptItem(name, price)
         }
         nameOnPreviousLine = null
     }
-    return Receipt(items, total, suggestReceiptCategory(text, items, categories))
+    val checkedTotal = total ?: paid?.takeIf { items.isNotEmpty() && items.sumOf { item -> item.price } == it }
+    return Receipt(items, checkedTotal, suggestReceiptCategory(text, items, categories))
 }
 
 private data class ReceiptRule(val categoryWords: List<String>, val clues: List<String>)
