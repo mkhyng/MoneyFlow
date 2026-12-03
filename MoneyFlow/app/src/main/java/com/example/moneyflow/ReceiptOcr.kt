@@ -85,5 +85,5 @@ private fun cropReceiptWidth(image: android.graphics.Bitmap): android.graphics.B
     val end = (center..99).firstOrNull { !bright[it] }?.let { (it + 1).coerceAtMost(100) } ?: 100
     if (end - start !in 30..94) return image
     val x = image.width * start / 100
-    return android.graphics.Bitmap.createBitmap(image, x, image.width * end / 100 - x, image.height)
+    return android.graphics.Bitmap.createBitmap(image, x, 0, image.width * end / 100 - x, image.height)
 }
